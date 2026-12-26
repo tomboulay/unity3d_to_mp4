@@ -1,0 +1,18 @@
+# models and renders (keep them out of the repo: check each model's license before sharing)
+*.unity3d
+*.mp4
+*.png
+*.jpg
+*.obj
+/swing/
+/Characters/
+
+# installed by runpod/setup_runpod.sh
+/blender/
+
+__pycache__/
+*.pyc
+.venv/
+*.log
+.DS_Store
+.env
