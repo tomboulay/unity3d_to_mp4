@@ -4,10 +4,13 @@
 #
 #   bash /workspace/unity3d_to_mp4/runpod/setup_runpod.sh
 #
+# Start it with "bash", as above: network volumes refuse chmod, so ./setup_runpod.sh gives "Permission denied".
+#
 # What it does:
 #   1. installs the system libraries Blender needs (+ tmux, rsync) and the Python packages in requirements.txt
 #   2. downloads Blender 4.5.17 LTS for Linux into blender/ in this project (on the volume, kept across
-#      restarts). Set BLENDER_PARENT=/root/blender to use the pod's own disk instead.
+#      restarts), or into /root/blender on the pod's own disk if the volume doesn't allow running programs.
+#      Set BLENDER_PARENT=/root/blender to go straight there.
 #   3. checks that Eevee really renders on the NVIDIA GPU, not in software on the CPU.
 #      RunPod containers often lack NVIDIA's graphics (EGL/Vulkan) libraries, so if the first check
 #      fails it installs the ones matching the host driver and tries OpenGL and Vulkan.
@@ -17,10 +20,16 @@ WORK=/workspace
 BL_VER=4.5.17
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"                       # the project folder
+LOCAL_PARENT=/root/blender                      # the pod's own disk
 BL_PARENT=${BLENDER_PARENT:-$ROOT/blender}
 BL_DIR=$BL_PARENT/blender-$BL_VER-linux-x64
 CHECK="$HERE/gpu_check.py"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
+
+if [ "$(id -u)" != 0 ]; then
+  echo "This needs root to install packages. Run:  sudo bash $HERE/$(basename "$0")"
+  exit 1
+fi
 
 log "1/4 System packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -34,16 +43,47 @@ python3 -m pip install -q -r "$ROOT/requirements.txt" 2>/dev/null \
 log "    done"
 
 log "2/4 Blender $BL_VER"
-mkdir -p "$BL_PARENT"
-if [ ! -x "$BL_DIR/blender" ]; then
+use_parent() { BL_PARENT=$1; BL_DIR=$BL_PARENT/blender-$BL_VER-linux-x64; }
+can_run_from() {   # can files in $1 be made executable and run? RunPod network volumes often refuse
+  local t="$1/.run_test.$$" ok=1
+  if mkdir -p "$1" && printf '#!/bin/sh\nexit 0\n' > "$t" && chmod 755 "$t" && "$t"; then ok=0; fi 2>/dev/null
+  rm -f "$t" 2>/dev/null || true
+  return $ok
+}
+blender_works() {
+  local out
+  out=$("$BL_DIR/blender" -b --factory-startup --version 2>&1 || true)
+  [[ "$out" == *"Blender $BL_VER"* ]]
+}
+unpack() { mkdir -p "$BL_PARENT" && tar --no-same-owner -xf /tmp/blender.tar.xz -C "$BL_PARENT" 2>/tmp/blender_unpack.log; }
+
+if [ "$BL_PARENT" != "$LOCAL_PARENT" ] && ! can_run_from "$BL_PARENT"; then
+  echo "    $BL_PARENT doesn't allow running programs (normal on a network volume)."
+  echo "    Using the pod's own disk instead: run this setup again if the pod restarts."
+  use_parent "$LOCAL_PARENT"
+fi
+if ! blender_works && [ -x "$LOCAL_PARENT/blender-$BL_VER-linux-x64/blender" ]; then
+  use_parent "$LOCAL_PARENT"                    # an earlier run had to put it here
+fi
+if ! blender_works; then
   wget -q --show-progress -O /tmp/blender.tar.xz \
     "https://download.blender.org/release/Blender4.5/blender-$BL_VER-linux-x64.tar.xz"
-  # network volumes refuse ownership changes, so don't ask tar for them
-  tar --no-same-owner -xf /tmp/blender.tar.xz -C "$BL_PARENT" && rm /tmp/blender.tar.xz
+  if ! { unpack && blender_works; } && [ "$BL_PARENT" != "$LOCAL_PARENT" ]; then
+    echo "    Blender doesn't work from $BL_PARENT; using the pod's own disk instead."
+    rm -rf "$BL_DIR"
+    use_parent "$LOCAL_PARENT"
+    unpack || true
+  fi
+  if ! blender_works; then
+    echo "Blender could not be installed in $BL_PARENT:"
+    tail -3 /tmp/blender_unpack.log
+    "$BL_DIR/blender" -b --factory-startup --version 2>&1 | tail -5 || true
+    exit 1
+  fi
+  rm -f /tmp/blender.tar.xz
 fi
 echo "    $BL_DIR"
 ln -sf "$BL_DIR/blender" /usr/local/bin/blender
-blender -b --factory-startup --version 2>/dev/null | head -1
 
 gpu_test() {   # $1 = opengl|vulkan ; prints the GPU_CHECK line, returns 0 if it rendered on the GPU
   local out

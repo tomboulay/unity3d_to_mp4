@@ -113,11 +113,14 @@ Run `python3 run_swing.py --help` for the rest.
 
 - **`Permission denied (publickey)`:** the pod started before your key was added. Add the key to
   `~/.ssh/authorized_keys` from the pod's web terminal, or redeploy.
-- **`chmod: Operation not permitted` under `/workspace`:** normal on RunPod network volumes. Run the script with
-  `bash`, as above; it doesn't need to be executable.
-- **Unpacking Blender fails on the volume:** install it on the pod's own disk with
-  `BLENDER_PARENT=/root/blender bash /workspace/unity3d_to_mp4/runpod/setup_runpod.sh`. Run the setup again if the pod
-  restarts.
+- **`Permission denied` running `./setup_runpod.sh`, or `chmod: Operation not permitted`:** RunPod network volumes
+  (`/workspace`) refuse permission changes. Don't use `chmod` or `./`; start it with `bash`:
+  `bash /workspace/unity3d_to_mp4/runpod/setup_runpod.sh`.
+- **`git clone` fails with a permission error under `/workspace`:** clone to the pod's own disk and run it from there:
+  `git clone https://github.com/tomboulay/unity3d_to_mp4.git /root/unity3d_to_mp4 && bash /root/unity3d_to_mp4/runpod/setup_runpod.sh`.
+  Keep your models and the output under `/workspace` (`--out /workspace/swing`), because `/root` is erased when the pod restarts.
+- **Setup says it's using the pod's own disk:** the volume doesn't allow running programs, so Blender went into
+  `/root/blender`. Everything works as usual, but run the setup again if the pod restarts.
 - **`Eevee still can't reach the GPU`:** terminate the pod and deploy one with `NVIDIA_DRIVER_CAPABILITIES=all`, or
   try another region.
 
